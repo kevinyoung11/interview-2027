@@ -148,8 +148,121 @@ Threads are like Slack channels, capturing grouped collections of state (e.g., c
 Summarization function: 
 Decision how to summarize.
 
-### 
+Long-term conversation with checkpointer -> 1-memory(In-memory checkpointer to persist memory of conversation) + 2-summarization
 
+But, what if we want our Chatbot to have memory that persists indefinitely?
+
+### Summarizing Message and External Memory
+
+Advanced checkpointers that support external databases(etc.sqllite(Sqlite is a small, fast, highly popular SQL database.)/postgres)
+SqliteSaver checkpointer
+conn = sqlite3.connect(":memory:", check_same_thread = False)
+conn = sqlite3.connect(db_path, check_same_thread=False)
+memory = SqliteSaver(conn)
+
+Using database like Sqlite means state is persisted! For example, we can re-start the notebook kernel and see that we can still load from Sqlite DB on disk.
+
+### Summary
+state : shared notebook(dict) in all nodes of a GangGraph, conclude: messages[], biz (query, results, intent, session_id, user_id, etc.), control (next) 
+Reducer（归约器）: messages operator.add otherwise overwrite.
+Checkpointer : Persistence mechanism, automatically saving current state checkpoint(快照) after every super-step of graph execution. And save to external memory such as memory, sqlite, postgres. Core -> persistence & memory & recovery from any checkpoint.
+thread_id : Unique identifier to mark a continuous, independent chat or thread. interpreted as chat id. Isolation & Series connection, All checkpoints are series connected by the same thread id as a whole execution trajectory. When we call the graph again by the same thread id, The checkpointer will automatically find the latest checkpoint by the id, and loading back the state saved in it, as a starting point for this execution.
+
+Chatbot = customize graph state scheme & reducer + trimming & filtering messages in graph state + memory produces running summary of conversation. 
+
+## Human-In-the-Loop
+
+Human-In-the-Loop : How to combine your agent with a human seamlessly.
+
+Sensitive tasks : Some workflows need to off-load a certain task to a human and then later allow the agent to pick up from where the human left off.
+
+Breakpoints : Stop your graph at specific steps in the workflow, and once stopped, we can wait for user approval(sensitive action), including writing to a database or writing to an external system. update graph state with user input, whether it's the result of delegating a task to a user, or simply allowing the use to modify or edit the existing graph state.
+
+Build on memory and allows users to interact with agents.
+
+Streaming : Observation of Human-In-the-Loop, A iterator yield latest state snapshot or updates after every super-step execution. 
+Breakpoint : Control of Human-In-the-Loop
+
+### Streaming
+streaming allows us to emit the graph state at every step, and this sets up human-in-the-loop.
+.stream - sync, .astream - async
+stream mode : 
+  1、values - streams full state of streams after each node is called, 
+  2、update - streams updates to state of graph after each node is called
+  3、messages - metadata, messages/complete:full formed message, messages/partial:LLM tokens
+Streaming tokens : .astream_events streams back events as they happen inside nodes.
+Each event is dic with a few keys : 
+  event : type of event that is emitted.
+  name : name of event.
+  data : data associated with the event.
+  metadata : which contains langgraph_node, the mode emitting the event.
+just use the chunk key to get the AIMessageChunk. 
+The streamed objects have : event(Type) & data(State)
+
+### Breakpoints
+streaming allows us to emit the graph state at every step, and this sets up human-in-the-loop.
+Three good use cases:
+1 Approval : interrupt agent, surface state to user, allow use to accept an action.
+2 Debugging : rewind the graph to reproduce or avoid issues.
+3 Editing : modify the state with human's feedback
+
+Super-step : Each sequential node is a separate super-step, while parallel nodes share the same super-step. 
+![img_2.png](img_2.png)
+
+Approval : compile graph with interrupt_before=["tools"] where tools is our tools node. This means the execution will be interrupted before the node tools.
+``` python
+memory = MemorySaver()
+graph = builder.compile(interrupt_before=["tools"], checkpointer=memory)
+```
+We can also apply interrupt_before via API, we don't always have to define it in code.
+
+``` python
+thread = await client.threads.create()
+async for chunk in client.runs.stream(
+    thread["thread_id"],
+    assistant_id="agent",
+    input=initial_input,
+    stream_mode="values",
+    interrupt_before=["tools"],
+)
+```
+
+we can proceed from the breakpoint just like we did before.
+
+### Editing State & Human Feedback
+
+How to directly edit the graph state and insert human feedback.
+
+``` python
+state = graph.get_state(thread)
+state
+graph.update_state(
+    thread,
+    {"messages": [HumanMessage(content="No, actually multiply 3 and 3")]}
+)
+```
+
+Recovery from breakpoint.
+``` python
+for event in graph.steam(None, thread, stream_node="values"):
+    event['messages'][-1].pretty_print()
+```
+Dummy node to inject human feedback explicitly through .update_state to update state of the graph, we use th as_node parameter to apply this state update as the specified node, human_feedback.
+
+### Dynamic Breakpoints
+
+The graph interrupted itself!
+
+NodeInterrupt : Define a NodeInterrupt in node creation function.
+
+### Time Travel
+
+Debugging by viewing, replaying even forking prior states.
+Graph.stream(None, {thread_id}) -> It just pick up from current state in the thread_id. 
+Graph.stream(None, {checkpoint_id, thread_id})  -> The graph will kick off from a particular checkpoint. Rewind to any checkpoint within the thread.
+
+Forking
+We want to run from the same step, but different input! This is forking.
 
 # Appendix
 
