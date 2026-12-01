@@ -188,7 +188,7 @@ streaming allows us to emit the graph state at every step, and this sets up huma
 .stream - sync, .astream - async
 stream mode : 
   1、values - streams full state of streams after each node is called, 
-  2、update - streams updates to state of graph after each node is called
+  2、updates - streams updates to state of graph after each node is called
   3、messages - metadata, messages/complete:full formed message, messages/partial:LLM tokens
 Streaming tokens : .astream_events streams back events as they happen inside nodes.
 Each event is dic with a few keys : 
@@ -257,12 +257,103 @@ NodeInterrupt : Define a NodeInterrupt in node creation function.
 
 ### Time Travel
 
-Debugging by viewing, replaying even forking prior states.
+Debugging by viewing, replaying even forking prior states. It replays because it already knows this has been executed.
 Graph.stream(None, {thread_id}) -> It just pick up from current state in the thread_id. 
 Graph.stream(None, {checkpoint_id, thread_id})  -> The graph will kick off from a particular checkpoint. Rewind to any checkpoint within the thread.
 
 Forking
-We want to run from the same step, but different input! This is forking.
+We want to run from the same step, but different input! This is forking. We are able to fork a specified checkpoint and rerun our agent with that fork.
+We're modifying the latest state in our messages key. And messages key uses the add_message reducer and this will override the message if you supply the ID. So all we gonna do is call messages, update state on messages.  
+```python
+forked_input = {"messages": HumanMessage(content="Multiply 3 and 3",
+                                         id=to_fork['values']['messages'][0]['id'])}
+```
+Graph.update_state({thread_id}, {state: "I like cold brew"}) -> Forks the current checkpoint, creating a new one with new state.
+Graph.update_state({checkpoint_id, thread_id}, {state: "I like"}) -> Forks the specified checkpoint, creating a new one with new state.
+Graph.stream(None, {checkpoint_id, thread_id}) -> Re-invoke the graph from the forked checkpoint because the checkpoint has not been executed before. the graph runs, rather than simply re-playing.
+
+## Building Your Assistant
+
+Foundations: 
+  - Agent
+  - Core LangGraph abstractions
+  - Memory
+  - Incorporate human-in-the-loop
+
+### Parallelization
+
+The graph will wait for all of these to be completed before proceeding to step d.
+However, within each step we don't have specific control over the order of the state updates!
+In simple terms, it is a deterministic order determined by LangGraph based upon graph topology that we do not control.
+However, we can use a custom reducer to customize this e.g., sort state updates.
+
+Working with LLMs
+Demo : gather context from two external sources (Wikipedia and Web-Search) and have an LLM answer a question.
+
+### Sub-graphs
+
+Creating and manage different states within different parts of your graph. This is really useful for multi-agent systems, like teams of agents that have their own state.
+![img_3.png](img_3.png)
+
+And we add our sub-graphs as nodes!
+entry_builder.add_node("question_summarization", qs_builder.compile())
+entry_builder.add_node("failure_analysis", fa_builder.compile())
+
+```python
+# Entry Graph
+class EntryGraphState(TypedDict):
+    raw_logs: List[Log]
+    cleaned_logs: Annotated[List[Log], add] # This will be USED BY in BOTH sub-graphs
+    fa_summary: str # This will only be generated in the FA sub-graph
+    report: str # This will only be generated in the QS sub-graph
+    processed_logs:  Annotated[List[int], add] # This will be generated in BOTH sub-graphs
+```
+
+output state of the subgraphs will contain all keys, even if they are unmodified.
+The sub-graphs are run in parallel.
+
+### Map-reduce
+
+It is basically an efficient task, decomposition and parallel processing method.
+Map: Break a task into smaller sub-tasks, processing each sub-task in parallel.
+Reduce: Aggregate the results across all of the completed, parallelized sub-tasks.
+
+.Send API -> allow you to pass any state that you want to any node! It does not have to align with OverallState.
+```python
+from langgraph.types import Send
+def continue_to_jokes(state: OverallState):
+    return [Send("generate_joke", {"subject": s}) for s in state["subjects"]]
+```
+Avoid to create many edges, it'll automatically generate them all for us based upon the size of this list here of subjects.
+We can arbitrarily write to any node in this via the Send API, instead of through the key definition of OverallState.
+
+
+### Research Assistant
+
+We've covered a few major LangGraph themes:
+
+Memory
+Human-in-the-loop
+Controllability
+
+Now, AI's most popular applications: research automation. -> laborious work -> AI has considerable potential to assist with this. -> AI-based research and report generation workflows are a promising way to address this.
+
+Building a lightweight, multi-agent system around chat models that customizes the research process.
+
+
+
+## Long-Term Memory
+
+### Short vs. Long-Term Memory
+
+### LangGraph Store
+
+### Memory Schema + profile
+
+### Memory Schema + Collection
+
+### Build an Agent with Long-Term Memory
+
 
 # Appendix
 
