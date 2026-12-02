@@ -340,19 +340,136 @@ Now, AI's most popular applications: research automation. -> laborious work -> A
 
 Building a lightweight, multi-agent system around chat models that customizes the research process.
 
+1 Analyst: The analyst generation phase with human feedback.
+2 Interview: Between each analyst we just created, and an expert, this expert is effectively a system that has access to some sources that we give it to answer questions. a -> Produce High quality questions, b -> Different sources like websites / index documents / web search (Tavily) / wikipedia search, c-> answer, d -> save interview -> write sections, A nice trick to summarize input through llm when query before search and answer. 
+3 Parallelze (Map Reduce): Overall State -> initiate all interviews: feedback ? create_analyst : use MapReduce with a Send API kick off all those interviews in parallel. Once we received all those interviews, each interview's been summarized into a nice section -> Reduce prompt: going to take those individual sections and distill them into a final report. (Technical writer creating a report on overall topic, you have a team of analysts. The analysts have just done those interviews. You'll be given the collection of memos or sections. Think about them, summarize them, and some instructions for creating the report in terms of formatting.). You just have some minor steps to write a conclusion. write Intro and put them together.
+
+SOP
+
+---
+
+Concept 1 -> Creating analysts Loop
+1 create analysts
+2 human feedback
+
+---
+
+Concept 2 -> Encapsulate this interview as a subgraph, internal states/message history, own internal sources. Use parallelization within the sub-graph to basically do web search and wikipedia search at the same time. And MapReduce to parallelize these interviews across all of our analysts. So we're tying together a bunch of cool concepts here, and then the final reduce phase where we basically write the report based upon all the sections. it's kind of like a reduced distillation of all those sections (write conclusion, write introduction, write report). Then put it together and we are done.
+
+3 conduct interview (as a sub graph) -> builder.add_node("conduct_interview", interview_builder.compile()), interview builder has its own state.
 
 
 ## Long-Term Memory
 
+Memory is a cognitive function that allows people to store, retrieve, and use information to understand their present and future.
+
 ### Short vs. Long-Term Memory
+
+short-term: within session (thread) -> persist conversational history, allow interruptions in a chat(e.g., if user is idle or to allow human-in-the-loop) -> Checkpointer
+long-term: Across session (thread) -> Remember information about a specific user across all chat sessions -> the LangGraph Store 
+
+Memory Type:
+short-term: chat histories, different techniques you can filter or summarize chat histories. summarization -> condensed representation of chat.
+long-term: 
+  human long-term memory -> Semantic-Facts-Bike / Episodic-Memories-Bike Ride / Procedural-Instructions-Motor skills.
+  agents long-term memory -> Semantic-Facts-Facts about a user / Episodic-Memories-Past agent actions (e.g., Tools it tries to use) / Procedural-Instructions-Agent's system prompt.
+
+Type ->
+Facts: 
+  Single Profile: user profile contains some general information. easily retrieved single representation, challenging to maintain as it grows larger.
+  Collection: List of documents, e.g., ToDo list. Allows for smaller, narrowly scoped memories w/ easy addition of new information, Retrieval can be challenge as the list grows larger.
+
+Episodic:
+  Few shot: Prior reasoning trajectories. e.g., Tool using best practice & fail experiment. It just gives the agents some specific examples about prior things it's done, specifically prior tool calls to help guide its future use of that particular tool.
+
+Procedural:
+![img_4.png](img_4.png)
+  Prompt iterative: Test papers -> Initial prompt -> generate tweets -> manual feedback -> re-generate prompt
+  Instructions iterative
+
+When to update
+  Hot-path: During runtime, Real-time updates with transparency for use, Can affect UX / latency and degrade performance.
+  Background: As a separate process, Lower risk of UX / performance degradation, Frequency of memory writing needs to be tuned.
 
 ### LangGraph Store
 
+The LangGraph Memory Store provides a way to store and retrieve information across threads in LangGraph.
+```python
+from langgraph.store.memory import InMemoryStore
+in_memory_store = InMemoryStore()
+```
+
+namespace -> dictionaries
+key -> file names
+value -> file contents
+
+```python
+# Save the memory
+in_memory_store.put(namespace_for_memory, key, value)
+
+# Search 
+memories = in_memory_store.search(namespace_for_memory)
+type(memories)
+
+# Metatdata 
+memories[0].dict()
+
+# The key, value
+print(memories[0].key, memories[0].value)
+
+# Get the memory by namespace and key
+memory = in_memory_store.get(namespace_for_memory, key)
+memory.dict()
+```
+
 ### Memory Schema + profile
+
+Store string -> memories can be a single, continuously updated schema.
+
+schema could be fail.
+
+1 Complex schema could be hard to generate or extract by LLM
+2 Extracting entire schemas from scratch can be inefficient or, even worse result in the loss of information. 
+
+So
+Trustcall -> open source library for updating JSON schemas developed by one of the engineers here at LangChain.
+create_extractor -> model, schema(Tool -> the chat model can be enforced to produce output that adhere to this schema), tool_choice(Tells model to always attempt to extract for this schema)
+
+self-correct to specific schema by validate and patch.
+
+When we invoke the extractor, we get a few things:
+messages: The list of AIMessages that contain the tool calls.
+responses: The resulting parsed tool calls that match our schema.
+response_metadata: Applicable if updating existing tool calls. It says which of the responses correspond to which of the existing objects.
 
 ### Memory Schema + Collection
 
+We extended our chatbot to save semantic memories to a single user profile.
+We also introduced a library, Trustcall, to update this schema with new information.
+
+Sometimes we want to save memories to a collection rather than single profile.
+Use Trustcall to update this collection.
+
+```python
+from pydantic import BaseModel, Field
+
+class Memory(BaseModel):
+    content: str = Field(description="The main content of the memory. For example: User expressed interest in learning about French.")
+
+class MemoryCollection(BaseModel):
+    memories: list[Memory] = Field(description="A list of memories about the user.")
+```
+
+Trustcall is a very nice way to both generate complex schemas and update them. The intuition under the Trustcall was the use of JSON patchs, and validation to check that the extracted object actually meets the provided schema. If it fails validation, Trustcall will attempt to JSON patch incorrections, and will do kind of a patch and validation loop until validation passes.
+
+We need Trustcall enables the ability to create a list or collection of memories. All we do is just provide the enable_inserts = True.
+
+
 ### Build an Agent with Long-Term Memory
+
+Pull together the pieces we've learned to build an agent with long-term memory.
+
+The prior chatbot always reflected on the conversation saved to memories, Now Task_mAIstro will decide when to save memories, so that makes it an agent relative to the chatbot that always follows the same control flow. can save multi type of memory. In addtion to semantic memory, it can also save procedural memmory, which means it can save instructions about how to create ToDo items, that are provided by the user.
 
 
 # Appendix
